@@ -120,6 +120,39 @@ class TestFeed(unittest.TestCase):
         for t in no:
             self.assertFalse(c(t, COVER, EXCLUDE), t)
 
+    def test_parse_feed_description(self):
+        from tools.youtube_feed import parse_feed
+
+        xml = (
+            '<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom" '
+            'xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/">'
+            "<entry><yt:videoId>7cH1YGIRIU0</yt:videoId><title>トンツカタンタン</title>"
+            '<link rel="alternate" href="https://www.youtube.com/watch?v=7cH1YGIRIU0"/>'
+            "<published>2026-11-25T10:00:00+00:00</published>"
+            "<media:group><media:description>本家様\n#歌ってみた</media:description></media:group></entry></feed>"
+        ).encode("utf-8")
+        self.assertEqual(parse_feed(xml, "UC_SEITOKAI")[0].description, "本家様\n#歌ってみた")
+
+    def test_cover_video_description(self):
+        import config
+        from tools.youtube_feed import FeedVideo, is_cover_video
+
+        pats = config.YOUTUBE_COVER_DESCRIPTION_PATTERNS
+
+        def v(title, desc):
+            return FeedVideo("X", "UC", title, NOW, "https://www.youtube.com/watch?v=X", desc)
+
+        seitokai = "クレイジーウォウウォ!!\n\n本家様\nhttps://youtu.be/xxx\n\nMix：ソノイ\n\n#七次元生徒会 #歌ってみた #トンツカタンタン"
+        # タイトルに語がなくても、説明文のハッシュタグ + クレジットで歌ってみたとみなす
+        self.assertTrue(is_cover_video(v("トンツカタンタン / レオス・ヴィンセント×三枝明那×叶", seitokai), COVER, EXCLUDE, pats))
+        # 配信の説明文の定型文（ハッシュタグだけ）は歌ってみたとみなさない
+        stream = "※未成年者の視聴者の方々は…\nhttps://www.anycolor.co.jp/notice-for-minors\n\n#歌ってみた #にじさんじ"
+        self.assertFalse(is_cover_video(v("【雑談】社会は辛いよどこまでも", stream), COVER, EXCLUDE, pats))
+        # 歌枠のアーカイブは説明文によらず除く
+        self.assertFalse(is_cover_video(v("【歌枠】いっぱい歌う", seitokai), COVER, EXCLUDE, pats))
+        # 説明文の判定を使わなければ、従来どおりタイトルだけで判定する
+        self.assertFalse(is_cover_video(v("トンツカタンタン", seitokai), COVER, EXCLUDE))
+
 
 # ----------------------------------------------------------------------
 # 監視リストと検索計画

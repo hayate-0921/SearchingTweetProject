@@ -5,7 +5,8 @@ Phase 3: にじさんじ公式サイトのタレント情報から、
 X の username → YouTube チャンネル ID の対応表（data/youtube_channels.json）を作る。
 あわせて、データベース（data/bot.db）の対象者マスタに表示名・公式サイトの識別子を入れる。
 
-- 対象は following.json に入っているアカウントだけ（ユニット・公式アカウントは対応なし）
+- 対象は following.json に入っているアカウントだけ
+- ユニット・公式アカウントは公式サイトに載らないため、UNIT_CHANNELS で手で対応を付ける
 - following.json に入っていないタレントがいれば、一覧を表示する（追加漏れの確認用）
 - X API は呼ばない（費用なし）。公式サイトと YouTube のページを読むだけ
 
@@ -33,6 +34,20 @@ from tools.data_manager import load_following_list, load_youtube_channels, save_
 SITE = "https://www.nijisanji.jp"
 # 対象の所属。VirtuaReal（中国）は別プロジェクトのため含めない
 AFFILIATIONS = {"にじさんじ", "NIJISANJI EN"}
+# 公式サイトのタレント一覧に載らない、ユニット・公式アカウントの YouTube チャンネル（手で管理する）。
+# ユニットの歌ってみた（例: 七次元生徒会「トンツカタンタン」）は個人チャンネルに上がらないため、
+# ここに入れないと Phase 3 の RSS 監視から漏れる。X の username → チャンネル ID。
+# チャンネルを持たないユニット（VΔLZ・Oriens・3SKM など）は入れていない。
+UNIT_CHANNELS = {
+    "nijisanji_app": "UCX7YkU9nEeaoZbkVLVajcMg",    # にじさんじ（公式）
+    "NIJISANJI_World": "UC-JSeFfovhNsEhftt1WHMvg",  # NIJISANJI EN Official
+    "chronoir_info": "UCz6vnIbgiqFT9xUcD6Bp65Q",    # ChroNoiR
+    "ROF_MAO": "UCwi4P78SVunSYAGrvC9aKcw",          # ROF-MAO
+    "_Nornis": "UCxWcO9CLti4uouUIS5IIF-Q",          # Nornis
+    "seitokai_07": "UCHRCp0CSacVnTVS2Z4x9xYg",      # 七次元生徒会
+    "VOLTACTION_info": "UCNRh9kkByBTYLo0IJupnAug",  # VOLTACTION
+    "Speciale_info": "UCZzBZtqCowlyG4ZXr6R_pIw",    # Speciale
+}
 _UA = {"User-Agent": "Mozilla/5.0 (compatible; SearchingTweetBot/1.0)", "Accept-Language": "ja"}
 
 
@@ -120,6 +135,11 @@ def main() -> None:
         for u in users:
             channels[u] = cid
             profiles.append({"x_username": u, "name": t["name"], "slug": t["slug"], "youtube_channel_id": cid})
+
+    for u, cid in UNIT_CHANNELS.items():
+        user = by_lower.get(u.lower())
+        if user and user not in channels:
+            channels[user] = cid
 
     old = load_youtube_channels()
     print(f"対応表: {len(channels)} 件（前回 {len(old)} 件）")

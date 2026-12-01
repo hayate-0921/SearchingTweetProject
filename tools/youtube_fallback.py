@@ -23,10 +23,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 from .video_filter import ELIGIBLE_KINDS, expanded_urls
-from .youtube_feed import FeedVideo, is_cover_title
+from .youtube_feed import FeedVideo, is_cover_video
 from .youtube_url import extract_video_refs
 
 # X の検索 API で遡れる上限（7 日）より少し内側にする
@@ -50,6 +50,7 @@ def update_watch(
     cover_pattern: str,
     exclude_pattern: str,
     watch_days: int,
+    description_patterns: Sequence[str] = (),
 ) -> List[str]:
     """
     RSS の動画から歌ってみたを監視リストに加え、期限切れ・リツイート済みを外す。
@@ -72,7 +73,7 @@ def update_watch(
         if v.video_id in watch or v.video_id in retweeted_videos:
             continue
         user = channel_to_user.get(v.channel_id)
-        if not user or not is_cover_title(v.title, cover_pattern, exclude_pattern):
+        if not user or not is_cover_video(v, cover_pattern, exclude_pattern, description_patterns):
             continue
         watch[v.video_id] = {
             "username": user,

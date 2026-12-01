@@ -36,6 +36,7 @@ from config import (
     MAX_USERS_PER_SEARCH,
     RETWEET_LIMIT,
     YOUTUBE_ANNOUNCE_LOOKBACK_DAYS,
+    YOUTUBE_COVER_DESCRIPTION_PATTERNS,
     YOUTUBE_COVER_TITLE_PATTERN,
     YOUTUBE_EXCLUDE_TITLE_PATTERN,
     YOUTUBE_FALLBACK_ENABLED,
@@ -79,7 +80,7 @@ from tools import database
 from tools.observation import RunRecorder
 from tools.video_filter import Judgement, select_candidates
 from tools import youtube_fallback as yf
-from tools.youtube_feed import fetch_feeds, is_cover_title
+from tools.youtube_feed import fetch_feeds, is_cover_video
 
 
 # ------------------------------------------------------------
@@ -433,6 +434,7 @@ def run_youtube_fallback(
             YOUTUBE_COVER_TITLE_PATTERN,
             YOUTUBE_EXCLUDE_TITLE_PATTERN,
             YOUTUBE_WATCH_DAYS,
+            YOUTUBE_COVER_DESCRIPTION_PATTERNS,
         )
 
         limit = now - timedelta(days=YOUTUBE_WATCH_DAYS)
@@ -448,7 +450,9 @@ def run_youtube_fallback(
             if not v.is_short
             and v.published >= limit
             and v.channel_id in channel_to_user
-            and is_cover_title(v.title, YOUTUBE_COVER_TITLE_PATTERN, YOUTUBE_EXCLUDE_TITLE_PATTERN)
+            and is_cover_video(
+                v, YOUTUBE_COVER_TITLE_PATTERN, YOUTUBE_EXCLUDE_TITLE_PATTERN, YOUTUBE_COVER_DESCRIPTION_PATTERNS
+            )
         ]
 
         # 通常の検索で告知が見つかった動画は探さない

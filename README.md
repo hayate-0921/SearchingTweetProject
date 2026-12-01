@@ -88,8 +88,11 @@ SearchingTweetProject/
 通常の検索で告知が見つからなかった動画について、X で本人の投稿を探し直します
 （`tools/youtube_feed.py`、`tools/youtube_fallback.py`）。
 
-1. RSS の動画のうち、タイトルが歌ってみた（`YOUTUBE_COVER_TITLE_PATTERN`）のものを
-   `youtube_watch.json` に加える（ショート・歌枠のアーカイブ・リツイート済みの動画は除く）
+1. RSS の動画のうち、タイトルが歌ってみた（`YOUTUBE_COVER_TITLE_PATTERN`）のもの、
+   またはタイトルに語がなくても説明文に「#歌ってみた」と原曲・Mix などのクレジットがあるもの
+   （`YOUTUBE_COVER_DESCRIPTION_PATTERNS`）を `youtube_watch.json` に加える
+   （ショート・歌枠のアーカイブ・リツイート済みの動画は除く）
+   - ユニット・公式アカウントのチャンネルも監視する（`build_youtube_channels.py` の `UNIT_CHANNELS`）
 2. タレントごとに `from:本人 (url:"youtube.com" OR url:"youtu.be")` で探す（YouTube リンクを含む投稿だけ読む）
 3. 見つからなければ `from:本人` を読む（公開の前後に絞り、上限 `YOUTUBE_FULL_SCAN_MAX_POSTS` 件）
 4. 対象の動画 ID を含む投稿だけを、通常の判定に回す（無関係な投稿はリツイートしない）

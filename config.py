@@ -139,6 +139,13 @@ YOUTUBE_FALLBACK_ENABLED = True
 YOUTUBE_COVER_TITLE_PATTERN = r"歌ってみた|うたってみた|cover|カバー|\bver\.(?!\s*\d)"
 # 上のどれかに当たっても、配信のアーカイブと思われるタイトルは除く。
 YOUTUBE_EXCLUDE_TITLE_PATTERN = r"歌枠|カラオケ|karaoke|singing stream|弾き語り配信"
+# タイトルに上の語がなくても、説明文がここに挙げたすべての語に当たれば歌ってみたとみなす
+# （例: 七次元生徒会「トンツカタンタン / レオス・ヴィンセント×三枝明那×叶」は説明文にだけ #歌ってみた がある）。
+# 「#歌ってみた」は配信の説明文にも定型文として入っていることがあるため、原曲・ミックスなどのクレジットと組み合わせる。
+YOUTUBE_COVER_DESCRIPTION_PATTERNS = [
+    r"[#＃](?:歌ってみた|うたってみた|covered|cover)(?![0-9A-Za-z_])",
+    r"本家|原曲|original\s*(?:song|music)|\bmix\b|\bvocal\b",
+]
 # 告知は公開日時より前に投稿されることがある（プレミア公開の予告）ため、何日前から探すか。
 YOUTUBE_ANNOUNCE_LOOKBACK_DAYS = 3
 # 告知を探し続ける期間（公開日時からの日数）。X の検索 API で遡れる上限も 7 日。

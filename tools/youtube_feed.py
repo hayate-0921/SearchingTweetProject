@@ -20,12 +20,13 @@ import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Dict, Iterable, List, Optional, Tuple
+from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 FEED_URL = "https://www.youtube.com/feeds/videos.xml?channel_id={}"
 _NS = {
     "a": "http://www.w3.org/2005/Atom",
     "yt": "http://www.youtube.com/xml/schemas/2015",
+    "media": "http://search.yahoo.com/mrss/",
 }
 _USER_AGENT = "Mozilla/5.0 (compatible; SearchingTweetBot/1.0)"
 
@@ -39,6 +40,7 @@ class FeedVideo:
     title: str
     published: datetime
     link: str
+    description: str = ""
 
     @property
     def is_short(self) -> bool:
@@ -54,6 +56,7 @@ def parse_feed(xml_bytes: bytes, channel_id: str) -> List[FeedVideo]:
         title = e.find("a:title", _NS)
         published = e.find("a:published", _NS)
         link = e.find("a:link", _NS)
+        description = e.find("media:group/media:description", _NS)
         if vid is None or published is None or not vid.text or not published.text:
             continue
         videos.append(
@@ -63,6 +66,7 @@ def parse_feed(xml_bytes: bytes, channel_id: str) -> List[FeedVideo]:
                 title=(title.text if title is not None else "") or "",
                 published=datetime.fromisoformat(published.text),
                 link=(link.get("href") if link is not None else "") or "",
+                description=(description.text if description is not None else "") or "",
             )
         )
     return videos
@@ -111,3 +115,25 @@ def is_cover_title(title: str, cover_pattern: str, exclude_pattern: str) -> bool
     if not re.search(cover_pattern, title, re.IGNORECASE):
         return False
     return not re.search(exclude_pattern, title, re.IGNORECASE)
+
+
+def is_cover_video(
+    video: FeedVideo,
+    cover_pattern: str,
+    exclude_pattern: str,
+    description_patterns: Sequence[str] = (),
+) -> bool:
+    """
+    動画が歌ってみた（カバー）かどうかを、タイトルと説明文から判定する。
+
+    タイトルに歌ってみたの語がなくても（例:「トンツカタンタン / レオス・ヴィンセント×三枝明那×叶」）、
+    説明文が description_patterns のすべてに当たれば歌ってみたとみなす。
+    （「#歌ってみた」は配信の説明文にも定型文として入っていることがあるため、
+    「本家」「Mix」などのクレジット表記と組み合わせて判定する。）
+    タイトルが配信のアーカイブ（exclude_pattern）なら、説明文によらず除く。
+    """
+    if is_cover_title(video.title, cover_pattern, exclude_pattern):
+        return True
+    if not description_patterns or re.search(exclude_pattern, video.title, re.IGNORECASE):
+        return False
+    return all(re.search(p, video.description, re.IGNORECASE) for p in description_patterns)
