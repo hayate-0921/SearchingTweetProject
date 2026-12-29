@@ -31,6 +31,7 @@ jobs:
 
       # ④ Bot 実行
       - name: Run retweet bot
+        id: bot
         env:
           API_KEY: ${{ secrets.API_KEY }}
           API_SECRET: ${{ secrets.API_SECRET }}
@@ -41,7 +42,9 @@ jobs:
           python retweeting_bot.py
 
       # ⑤ 実行結果の永続化
+      #   Bot が異常終了しても、リツイート済みの記録や翌日に回した候補を失わないよう保存する
       - name: Commit updated data
+        if: ${{ !cancelled() && steps.bot.outcome != 'skipped' }}
         run: |
           git config user.name "github-actions"
           git config user.email "github-actions@github.com"

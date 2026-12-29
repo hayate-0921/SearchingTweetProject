@@ -239,6 +239,59 @@ class TestBotRun(unittest.TestCase):
         self.assertEqual(second["summary"]["pending_processed"], 6)
         self.assertTrue(all("text" not in t for t in first["tweets"]))
 
+    def _fail_with(self, status, only_first=False):
+        """リツイートを HTTP エラーで失敗させる（only_first なら最初に試した投稿だけ）。"""
+        import requests
+        import tweepy
+
+        def failing(client, tid):
+            self.calls["retweet"].append(str(tid))
+            if not only_first or str(tid) == self.calls["retweet"][0]:
+                resp = requests.Response()
+                resp.status_code = status
+                resp._content = b"{}"
+                raise tweepy.HTTPException(resp)
+
+        self.rb.retweet = failing
+
+    def test_credit_error_keeps_all_and_exits(self):
+        from tools.data_manager import load_pending, load_retweeted_videos, load_state
+
+        ok = self.rb.retweet
+        self._fail_with(402)
+        with self.assertRaises(SystemExit) as cm:
+            self.rb.run_retweet_task()
+        self.assertEqual(cm.exception.code, 1)
+        # 1 件目で打ち切り、16 件すべてを翌日に回す。検索済みの時刻と記録は保存する
+        self.assertEqual(len(self.calls["retweet"]), 1)
+        self.assertEqual(len(load_pending()), 16)
+        self.assertTrue(all("failed_attempts" not in p for p in load_pending()))
+        self.assertEqual(load_retweeted_videos(), {})
+        self.assertIn("last_searched_until_utc", load_state())
+        self.assertTrue((Path("data") / "bot.db").exists())
+
+        # クレジットが戻れば、次の実行でリツイートする
+        self.rb.retweet = ok
+        self.rb.RETWEET_LIMIT = 30
+        self.rb.run_retweet_task()
+        self.assertEqual(load_pending(), [])
+        self.assertEqual(len(load_retweeted_videos()), 16)
+
+    def test_individual_failure_is_retried_up_to_max(self):
+        from tools.data_manager import load_pending
+
+        self.rb.RETWEET_LIMIT = 30
+        self._fail_with(403, only_first=True)
+        self.rb.run_retweet_task()  # 個別の失敗では止まらず、残りはリツイートする
+        self.assertEqual(len(self.calls["retweet"]), 16)
+        first = self.calls["retweet"][0]
+        self.assertEqual([(p["tweet_id"], p["failed_attempts"]) for p in load_pending()], [(first, 1)])
+        self.rb.run_retweet_task()
+        self.assertEqual(load_pending()[0]["failed_attempts"], 2)
+        self.rb.run_retweet_task()  # 3 回目であきらめる
+        self.assertEqual(load_pending(), [])
+        self.assertEqual(self.calls["retweet"].count(first), 3)
+
     def test_dry_run_saves_nothing(self):
         self.rb.run_retweet_task(dry_run=True)
         self.assertEqual(self.calls["retweet"], [])

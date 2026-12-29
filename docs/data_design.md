@@ -20,7 +20,7 @@
 | 事実 | ③ | 告知ツイート | ②を告知した本人のツイートのうち、**リツイートしたもの** | X（検索 API） | `bot.db` の `announce_tweets` |
 | 処理 | ④ | 検索の進み具合 | 通常の検索をどこまで終えたか | このプログラム | `state.json` |
 | 処理 | ⑤ | 告知探しの進み具合 | ②の動画ごとに、X をどこまで探したか（公開から 7 日間） | このプログラム | `youtube_watch.json` |
-| 処理 | ⑥ | 保留候補 | 1 日の上限を超えて翌日に回した候補 | このプログラム | `pending.json` |
+| 処理 | ⑥ | 保留候補 | 1 日の上限を超えた、または失敗したため翌日に回した候補 | このプログラム | `pending.json` |
 | 処理 | ⑦ | 実行記録 | 実行ごとの検索回数・読み取り件数・費用 | このプログラム | `bot.db` の `runs`（概要）<br>`observations/日付.json`（詳細） |
 
 ```mermaid
@@ -55,7 +55,7 @@ erDiagram
         string author_id
         string tweet_created_at
         string retweeted_at
-        string found_by "keyword / youtube_url / full_scan"
+        string found_by "keyword / video_search / youtube_url / full_scan"
         int run_id FK
     }
     runs {
@@ -117,7 +117,7 @@ erDiagram
 | author_id | 文字列 | | X のユーザー ID |
 | tweet_created_at | 日時 | | 投稿日時（ツイート ID から求める） |
 | retweeted_at | 日時 | | リツイートした日時（データベースを作る前の分は、実行の終了時刻または空） |
-| found_by | 区分 | | 見つけた方法：`keyword`（通常の検索）/ `youtube_url`・`full_scan`（Phase 3）。不明なら空 |
+| found_by | 区分 | | 見つけた方法：`keyword`（通常の検索）/ `video_search`（Phase 3）/ `youtube_url`・`full_scan`（2026-12 までの Phase 3 の方式）。不明なら空 |
 | run_id | 整数 | | リツイートした実行（⑦への参照） |
 
 - 1 本の動画につき、リツイートするのは 1 件まで（動画と告知は 1 対 0..1）

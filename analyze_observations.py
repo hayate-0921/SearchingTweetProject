@@ -188,7 +188,7 @@ def print_report(rep: Dict[str, Any]) -> None:
         print("\n■ YouTube を起点にした告知探し（Phase 3）")
         print(f"  実行回数              : {y['runs']} 回（RSS の取得失敗 {y['feed_errors']} 件）")
         print(f"  見つけた歌ってみた    : {y['videos_added_to_watch']} 本")
-        print(f"  X の検索              : {y['search_requests']} 回（うち全件読み {y['full_scans']} 回）")
+        print(f"  X の検索              : {y['search_requests']} 回（うち旧方式の全件読み {y['full_scans']} 回）")
         print(f"  読み取った投稿        : {y['posts_read']} 件")
         print(f"  告知が見つかった動画  : {len(y['found_videos'])} 本")
         print(f"  リツイートした告知    : {len(y['retweeted'])} 件")

@@ -91,7 +91,8 @@ class RunRecorder:
         検索 1 回分の結果を記録する。
 
         source は検索の種類。"keyword"（通常の検索）または
-        "youtube:youtube_url" / "youtube:full_scan"（Phase 3 の告知探し）。
+        "youtube:video_search"（Phase 3 の告知探し。2026-12 までの記録では
+        "youtube:youtube_url" / "youtube:full_scan"）。
         Phase 3 の検索では、読んだ件数（費用）は result_count に入るが、
         記録する投稿は対象の動画を含むものだけ（tweets に渡したもの）。
 
@@ -148,8 +149,8 @@ class RunRecorder:
 
         decision の値:
           - "retweeted"          : リツイートした
-          - "failed"             : リツイートに失敗
-          - "pending"            : 上限を超えたため翌日に回した
+          - "failed"             : リツイートに失敗（再試行する場合は pending.json に入る）
+          - "pending"            : 上限超過、またはクレジット切れなどで処理を打ち切ったため翌日に回した
           - "rejected:<理由>"     : 判定で除外（理由は tools/video_filter.py を参照）
           - "not_processed"      : 判定まで進まなかった（途中でエラーなど）
         """
@@ -167,7 +168,7 @@ class RunRecorder:
             record["judged_video_id"] = video_id
 
     def source_of(self, tweet_id: str) -> Optional[str]:
-        """投稿を見つけた検索の種類（"keyword" / "youtube:youtube_url" / "youtube:full_scan"）。"""
+        """投稿を見つけた検索の種類（"keyword" / "youtube:video_search" など）。"""
         record = self._tweet_index.get(str(tweet_id))
         if record is None:
             return None

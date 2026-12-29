@@ -108,12 +108,13 @@ def save_retweeted_videos(videos: Dict[str, str]) -> None:
 
 
 # ----------------------------------------------------------------------
-# 翌日に回した候補（リツイート上限超過分）
+# 翌日に回した候補（リツイート上限超過分・失敗分）
 # ----------------------------------------------------------------------
 def load_pending() -> List[Dict[str, Any]]:
     """
-    前回の実行で上限を超えて見送った候補を返す。
-    各要素は {"tweet_id": str, "video_ids": [str], "created_at": str | None}。
+    前回の実行で、上限超過または失敗のため見送った候補を返す。
+    各要素は {"tweet_id": str, "video_ids": [str], "created_at": str | None, ...}。
+    失敗した候補には "failed_attempts"（失敗した回数）が付く。
     """
     return list(_load_json(PENDING_FILE, []))
 

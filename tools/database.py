@@ -58,7 +58,7 @@ CREATE TABLE IF NOT EXISTS announce_tweets (
     author_id        TEXT,                 -- X のユーザー ID
     tweet_created_at TEXT,                 -- 投稿日時（ツイート ID から求める）
     retweeted_at     TEXT,                 -- リツイートした日時（過去分の取り込みでは NULL のことがある）
-    found_by         TEXT,                 -- keyword / youtube_url / full_scan（不明は NULL）
+    found_by         TEXT,                 -- keyword / video_search / youtube_url・full_scan（旧方式）（不明は NULL）
     run_id           INTEGER               -- リツイートした実行（runs への参照）
 );
 

@@ -10,7 +10,8 @@ retweeting_bot.py
   3. YouTube の RSS で見つけた歌ってみたのうち、2 で告知が見つからなかった動画について、
      X で本人の告知を探し直す（Phase 3。tools/youtube_fallback.py）
   4. 取得後に判定する（ショート・配信・リツイート済みの動画・同じ動画の重複を除外）
-  5. 投稿時刻の早い順にリツイートし、上限を超えた分は pending.json に回す
+  5. 投稿時刻の早い順にリツイートし、上限を超えた分と失敗した分は pending.json に回す
+     （クレジット切れなどアカウント全体のエラーなら、保存まで済ませてから異常終了する）
   6. リツイート済み ID・動画 ID・実行状態・監視中の動画・観測記録を保存する
   7. 対象者・歌ってみた動画・リツイートした告知・実行の概要を data/bot.db に記録する
      （tools/database.py。記録に失敗してもリツイートには影響しない）
@@ -35,6 +36,7 @@ from config import (
     MAX_TWEETS_PER_SEARCH,
     MAX_USERS_PER_SEARCH,
     RETWEET_LIMIT,
+    RETWEET_MAX_ATTEMPTS,
     YOUTUBE_ANNOUNCE_LOOKBACK_DAYS,
     YOUTUBE_COVER_DESCRIPTION_PATTERNS,
     YOUTUBE_COVER_TITLE_PATTERN,
@@ -42,9 +44,9 @@ from config import (
     YOUTUBE_FALLBACK_ENABLED,
     YOUTUBE_FEED_TIMEOUT,
     YOUTUBE_FEED_WORKERS,
-    YOUTUBE_FULL_SCAN_AFTER_DAYS,
-    YOUTUBE_FULL_SCAN_MAX_POSTS,
     YOUTUBE_MAX_USERS_PER_RUN,
+    YOUTUBE_SEARCH_KEYWORDS,
+    YOUTUBE_SEARCH_MAX_POSTS,
     YOUTUBE_WATCH_DAYS,
 )
 
@@ -71,6 +73,7 @@ from tools.data_manager import (
 
 from tools.twitter_api import (
     create_client,
+    is_account_error,
     build_search_query,
     search_all_tweets,
     retweet,
@@ -174,7 +177,8 @@ def run_retweet_task(suffix: str | None = None, dry_run: bool = False) -> None:
 
     Raises:
         SystemExit:
-            致命的な例外発生時に異常終了する。
+            致命的な例外発生時、またはクレジット切れなどアカウント全体のエラーで
+            処理を打ち切った場合（保存は済ませる）に異常終了する。
     """
     account_label = suffix or "DEFAULT"
     mode = "（dry-run: リツイート・保存なし）" if dry_run else ""
@@ -182,6 +186,8 @@ def run_retweet_task(suffix: str | None = None, dry_run: bool = False) -> None:
 
     recorder: RunRecorder | None = None
     run_status = "error"
+    # クレジット切れなど、アカウント全体に関わるエラーの内容（あれば最後に異常終了する）
+    account_errors: List[str] = []
     # データベースに記録する内容（歌ってみた動画・リツイートした告知）
     ledger: Dict[str, List[Dict[str, Any]]] = {"cover_videos": [], "retweets": []}
 
@@ -245,7 +251,7 @@ def run_retweet_task(suffix: str | None = None, dry_run: bool = False) -> None:
         youtube_watch = None
         if window is not None and YOUTUBE_FALLBACK_ENABLED:
             youtube_watch, found, cover_videos = run_youtube_fallback(
-                client, recorder, collected, set(retweeted_videos), end_time
+                client, recorder, collected, set(retweeted_videos), end_time, account_errors
             )
             collected.extend(found)
             ledger["cover_videos"] = cover_videos
@@ -291,6 +297,7 @@ def run_retweet_task(suffix: str | None = None, dry_run: bool = False) -> None:
 
         next_pending: List[Dict[str, Any]] = []
         total_retweets = 0
+        stop_retweets = False  # アカウント全体のエラーが出たら、残りは試さず翌日に回す
 
         for source, entry, j in queue:
             tid = str(entry["tweet_id"])
@@ -307,7 +314,7 @@ def run_retweet_task(suffix: str | None = None, dry_run: bool = False) -> None:
                 record("rejected:video_already_retweeted")
                 continue
 
-            if total_retweets >= RETWEET_LIMIT:
+            if stop_retweets or total_retweets >= RETWEET_LIMIT:
                 next_pending.append(entry)
                 record("pending")
                 continue
@@ -347,11 +354,25 @@ def run_retweet_task(suffix: str | None = None, dry_run: bool = False) -> None:
                 record("failed", detail=str(e)[:200])
                 log_message(RETWEET_LOG_FILE, f"[ERROR] リツイート失敗: {tid} / {e}")
                 log_message(RETWEET_LOG_FILE, traceback.format_exc())
+                if is_account_error(e):
+                    # 投稿側の問題ではないため、試行回数には数えない
+                    stop_retweets = True
+                    account_errors.append(str(e))
+                    next_pending.append(entry)
+                else:
+                    attempts = int(entry.get("failed_attempts", 0)) + 1
+                    if attempts < RETWEET_MAX_ATTEMPTS:
+                        next_pending.append({**entry, "failed_attempts": attempts})
+                    else:
+                        log_message(
+                            RETWEET_LOG_FILE,
+                            f"[ERROR] {attempts} 回失敗したため、リツイートをあきらめます: {tid}",
+                        )
 
         if next_pending:
             log_message(
                 RETWEET_LOG_FILE,
-                f"リツイート上限（{RETWEET_LIMIT} 件）に達したため、{len(next_pending)} 件を翌日に回します。",
+                f"上限超過または失敗のため、{len(next_pending)} 件を翌日に回します。",
             )
 
         # ----------------------------------------------------
@@ -392,6 +413,15 @@ def run_retweet_task(suffix: str | None = None, dry_run: bool = False) -> None:
             if not dry_run:
                 _record_database(recorder, ledger)
 
+    if account_errors:
+        # 保存は済んでいる。GitHub Actions で失敗と分かるように異常終了する
+        log_message(
+            RETWEET_LOG_FILE,
+            "[FATAL] X API のアカウント全体に関わるエラーのため、処理の一部を打ち切りました: "
+            + " / ".join(" ".join(m.split()) for m in dict.fromkeys(account_errors)),
+        )
+        sys.exit(1)
+
 
 def run_youtube_fallback(
     client: Any,
@@ -399,6 +429,7 @@ def run_youtube_fallback(
     collected: List[Any],
     retweeted_videos: set,
     end_time: datetime,
+    account_errors: List[str],
 ) -> Tuple[Dict[str, Dict[str, Any]] | None, List[Any], List[Dict[str, Any]]]:
     """
     Phase 3: YouTube の RSS で歌ってみたを見つけ、通常の検索で告知が見つからなかった動画について
@@ -406,6 +437,7 @@ def run_youtube_fallback(
 
     YouTube や X の一時的な失敗で本番処理（通常のリツイート）を止めないよう、
     例外はここで受け止めてログに残す。
+    クレジット切れなどアカウント全体のエラーは account_errors に加え、呼び出し側で異常終了する。
 
     Returns:
         (更新後の監視リスト（保存は呼び出し側）, 見つかった告知の投稿, RSS で見つけた歌ってみた)
@@ -473,7 +505,7 @@ def run_youtube_fallback(
             return search_all_tweets(client=client, **kwargs)
 
         found, logs = yf.find_announcements(
-            plans, search_fn, YOUTUBE_FULL_SCAN_MAX_POSTS, YOUTUBE_FULL_SCAN_AFTER_DAYS
+            plans, search_fn, YOUTUBE_SEARCH_KEYWORDS, YOUTUBE_SEARCH_MAX_POSTS
         )
         for lg in logs:
             recorder.add_search(lg.query, [lg.username], lg.meta, lg.matched, source=f"youtube:{lg.step}")
@@ -509,12 +541,14 @@ def run_youtube_fallback(
 
     except Exception as e:  # noqa: BLE001
         log_message(RETWEET_LOG_FILE, f"[WARN] YouTube を起点にした検索に失敗しました（通常の処理は続けます）: {e}")
+        if is_account_error(e):
+            account_errors.append(str(e))
         log_message(RETWEET_LOG_FILE, traceback.format_exc(), print_to_console=False)
         return None, [], []
 
 
 def _found_by(source: str | None) -> str | None:
-    """観測記録の検索の種類を、データベースの found_by（keyword / youtube_url / full_scan）にする。"""
+    """観測記録の検索の種類を、データベースの found_by（keyword / video_search。2026-12 までは youtube_url / full_scan も）にする。"""
     if not source:
         return None
     return source.split(":", 1)[-1]

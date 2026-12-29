@@ -27,7 +27,7 @@ SearchingTweetProject/
 │   ├── following.json          # 検索対象のアカウント
 │   ├── retweeted.json          # リツイート済みのツイート ID
 │   ├── retweeted_videos.json   # リツイート済みの YouTube 動画 ID → ツイート ID
-│   ├── pending.json            # 上限超過で翌日に回した候補（実行時に作成）
+│   ├── pending.json            # 上限超過・失敗で翌日に回した候補（実行時に作成）
 │   ├── state.json              # 前回どこまで検索したか（実行時に作成）
 │   ├── youtube_channels.json   # X の username → YouTube チャンネル ID（build_youtube_channels.py で作成）
 │   ├── youtube_watch.json      # 告知を探している歌ってみた動画（実行時に作成）
@@ -74,6 +74,8 @@ SearchingTweetProject/
    - 同じ動画の告知が複数あれば、いちばん早い投稿を採用する
 4. YouTube を起点に、取りこぼした告知を探し直す（Phase 3。下記）
 5. 投稿時刻の早い順にリツイートし、上限（`RETWEET_LIMIT`）を超えた分は `pending.json` に回す
+   - 失敗した分も `pending.json` に回し、次の実行で再試行する（投稿の削除など個別の理由なら計 `RETWEET_MAX_ATTEMPTS` 回まで）
+   - クレジット切れ・認証エラー・レート制限なら残りも翌日に回し、保存してから異常終了する（Actions は失敗表示になる）
 6. リツイート済み ID・動画 ID・実行状態・監視中の動画・観測記録を保存する
 7. 対象者・歌ってみた動画・リツイートした告知・実行の概要を `data/bot.db` に記録する
    （記録に失敗してもリツイートには影響しない）
@@ -93,9 +95,9 @@ SearchingTweetProject/
    （`YOUTUBE_COVER_DESCRIPTION_PATTERNS`）を `youtube_watch.json` に加える
    （ショート・歌枠のアーカイブ・リツイート済みの動画は除く）
    - ユニット・公式アカウントのチャンネルも監視する（`build_youtube_channels.py` の `UNIT_CHANNELS`）
-2. タレントごとに `from:本人 (url:"youtube.com" OR url:"youtu.be")` で探す（YouTube リンクを含む投稿だけ読む）
-3. 見つからなければ `from:本人` を読む（公開の前後に絞り、上限 `YOUTUBE_FULL_SCAN_MAX_POSTS` 件）
-4. 対象の動画 ID を含む投稿だけを、通常の判定に回す（無関係な投稿はリツイートしない）
+2. タレントごとに 1 回、`from:本人 (url:"動画ID" OR 検索語 …)` で探す（上限 `YOUTUBE_SEARCH_MAX_POSTS` 件）
+   - 検索語（`YOUTUBE_SEARCH_KEYWORDS`）は、通常の検索ワードに「ver」「premiere」「プレミア」などを加えたもの
+3. 対象の動画 ID を含む投稿だけを、通常の判定に回す（無関係な投稿はリツイートしない）
 
 動画ごとに「どこまで探したか」を残し、次の実行ではその続きだけを探します。
 公開から `YOUTUBE_WATCH_DAYS` 日たった動画は探すのをやめます。

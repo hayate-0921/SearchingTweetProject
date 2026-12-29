@@ -12,6 +12,7 @@ Twitter (X) API へのアクセス機能をまとめたモジュール。
   - search_tweets(...)
   - search_all_tweets(...)
   - retweet(...)
+  - is_account_error(...)
   - tweet_rate_limit_exceeded_notice(...)
 
 設計方針:
@@ -310,6 +311,17 @@ def retweet(client: tweepy.Client, tweet_id: Union[str, int]) -> Optional[dict]:
     except tweepy.TweepyException as e:
         logger.error("retweet に失敗しました (tweet_id=%s): %s", tweet_id, e)
         raise
+
+
+def is_account_error(error: BaseException) -> bool:
+    """
+    個々の投稿ではなく、アカウント全体に関わるエラーかどうかを返す。
+
+    対象は 401（認証エラー）、402（クレジット切れ）、429（レート制限）。
+    続けて呼び出しても失敗するため、呼び出し側はその回の処理を打ち切る。
+    """
+    status = getattr(getattr(error, "response", None), "status_code", None)
+    return status in (401, 402, 429)
 
 
 # --------------------------------------------------------------------------

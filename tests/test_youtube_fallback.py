@@ -5,8 +5,8 @@ Phase 3（YouTube を起点にした取りこぼし対策）のテスト（X API
     python -m unittest discover -s tests -v
 
 2026-11-15〜21 の実例をもとにしている。
-  - 緋八マナ: 告知に検索ワードがない（「24時からプレミア公開！」）→ YouTube リンクの検索で見つかる
-  - Scarle Yonaguni: X 側で URL が検索に当たらない → 全件読みで見つかる
+  - 緋八マナ: 告知に検索ワードがない（「24時からプレミア公開！」）→ 動画 ID の検索で見つかる
+  - Scarle Yonaguni: X 側で URL が検索に当たらない → 検索語で見つかる
   - Klara Charmwood: X で告知していない → 見つからない（何もリツイートしない）
 """
 
@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -32,10 +33,11 @@ END = datetime(2026, 11, 20, 15, 0, tzinfo=UTC)  # JST 11/21 0:00
 
 COVER = ""
 EXCLUDE = ""
+KEYWORDS = []
 
 
 def setUpModule() -> None:
-    global COVER, EXCLUDE
+    global COVER, EXCLUDE, KEYWORDS
     (Path(_TMP) / "data").mkdir()
     shutil.copy(ROOT / "data" / "following.json", Path(_TMP) / "data" / "following.json")
     os.chdir(_TMP)
@@ -45,6 +47,7 @@ def setUpModule() -> None:
     import config
 
     COVER, EXCLUDE = config.YOUTUBE_COVER_TITLE_PATTERN, config.YOUTUBE_EXCLUDE_TITLE_PATTERN
+    KEYWORDS = config.YOUTUBE_SEARCH_KEYWORDS
 
 
 def tearDownModule() -> None:
@@ -55,6 +58,12 @@ def tearDownModule() -> None:
 def tweet(tid, created_at, urls, text="告知"):
     ents = [{"url": "https://t.co/x", "expanded_url": u} for u in urls]
     return NS(id=int(tid), text=text, author_id=1, created_at=created_at, entities={"urls": ents})
+
+
+def http_error(status):
+    e = RuntimeError(f"HTTP {status}")
+    e.response = NS(status_code=status)
+    return e
 
 
 def feed_xml(entries):
@@ -107,9 +116,19 @@ class TestFeed(unittest.TestCase):
             "しあわせレストラン / 弌誠 Covered by 塚原大地【にじさんじ】",
             "ジョジョ〜その血の運命〜 / 富永TOMMY弘明【加賀美ハヤト Cover】",
             "Alban Knox x Sonny Brisko - magnet -recall- (WANNYANZ ver.)",
+            "【Blessing / Shukufuku】Millie Parfait ver.",
+            "Idol cover【English Ver.】",
+            "After Party / covered by A",
         ]
         no = [
             "【歌枠】カバー曲いっぱい歌う！【にじさんじ】",
+            # 2026-12 に誤判定した実例（感想配信・告知 PV・オリジナル曲の言語違い）
+            "MERRY CHRISTMAS! COVER AFTER PARTY!【NIJISANJI  EN | Doppio Dropscythe】",
+            "Did I do oki chatto? New Cover After Party! ADO-ROCKSTAR!",
+            "【DEADLOCK】midnight deadlock & cover after talk! 👁️",
+            "【A Ver.】Happiness Gifts ～ウィンターデート2026～【告知PV】",
+            "【B Ver.】Happiness Gifts ～ウィンターデート2026～",
+            "NIJISANJI EN - Our Way (Official Music Video)【English Ver./Japanese Ver.】",
             "【Karaoke】cover songs all night",
             "【APEX】ランク【塚原大地 / にじさんじ】",
             "「だって。」弦月藤士郎 feat.音街ウナ V4",
@@ -239,17 +258,18 @@ class TestFindAnnouncements(unittest.TestCase):
             ],
         }
         self.queries = []
-        self.windows = []
 
     def search_fn(self, query, start_time, end_time, page_size, max_pages):
+        """X の検索の代わり。url:"動画ID"（索引に入った投稿だけ）または検索語に当たる投稿を返す。"""
         self.queries.append(query)
-        self.windows.append((start_time, end_time))
         user = query.split()[0][len("from:"):]
-        posts = self.posts.get(user, [])
-        if 'url:"youtube.com"' in query:
-            data = [tw for tw, indexed in posts if indexed and tw.entities["urls"]]
-        else:
-            data = [tw for tw, _ in posts]
+        ids = re.findall(r'url:"([^"]+)"', query)
+        words = [w for w in KEYWORDS if f" {w}" in query]
+        data = [
+            tw for tw, indexed in self.posts.get(user, [])
+            if (indexed and any(v in u["expanded_url"] for v in ids for u in tw.entities["urls"]))
+            or any(w.lower() in tw.text.lower() for w in words)
+        ]
         return data, {"result_count": len(data), "pages": 1, "next_token": None}
 
     def plan(self, user, vids):
@@ -257,41 +277,48 @@ class TestFindAnnouncements(unittest.TestCase):
 
         return UserSearch(user, vids, END - timedelta(days=3), END)
 
-    def test_found_by_youtube_link(self):
+    def test_found_by_video_id(self):
         from tools.youtube_fallback import find_announcements
 
-        p = self.plan("Hibachi_Mana", ["Ss_Jj35EG18"])
-        found, logs = find_announcements([p], self.search_fn, 100)
-        self.assertEqual([str(t.id) for t in found], ["1"])
-        self.assertEqual(p.found, {"Ss_Jj35EG18": "1"})
-        self.assertEqual([lg.step for lg in logs], ["youtube_url"])  # 全件読みはしない
+        self.posts["Sara_Hoshikawa"] = [
+            (tweet(31, END - timedelta(hours=1), ["https://youtu.be/QFYmpmxmIVQ"], "今日20:00"), True)
+        ]
+        p = self.plan("Sara_Hoshikawa", ["QFYmpmxmIVQ"])  # 検索語がない告知
+        found, logs = find_announcements([p], self.search_fn, KEYWORDS, 100)
+        self.assertEqual([str(t.id) for t in found], ["31"])
+        self.assertEqual(p.found, {"QFYmpmxmIVQ": "31"})
+        self.assertEqual([lg.step for lg in logs], ["video_search"])  # 検索は 1 回だけ
 
-    def test_found_by_full_scan(self):
+    def test_found_by_keyword_when_url_is_not_indexed(self):
         from tools.youtube_fallback import find_announcements
 
+        self.posts["ScarleYonaguni"].append((tweet(14, END, [], "karaoke cover tonight"), True))
         p = self.plan("ScarleYonaguni", ["H40xNZL_q2Q"])
-        found, logs = find_announcements([p], self.search_fn, 100)
-        self.assertEqual([str(t.id) for t in found], ["11"])  # 無関係な投稿（12, 13）は候補にしない
-        self.assertEqual([lg.step for lg in logs], ["youtube_url", "full_scan"])
-        self.assertEqual(logs[1].meta["result_count"], 3)  # 費用は読んだ件数で記録する
-
-    def test_full_scan_window_is_narrowed(self):
-        from tools.youtube_fallback import UserSearch, find_announcements
-
-        pub = END - timedelta(days=6)
-        p = UserSearch("ScarleYonaguni", ["H40xNZL_q2Q"], pub - timedelta(days=1), END, latest_published=pub)
-        find_announcements([p], self.search_fn, 100, full_scan_after_days=1)
-        # 1 段目は期間全体、全件読みは公開の 1 日後まで
-        self.assertEqual(self.windows[0], (pub - timedelta(days=1), END))
-        self.assertEqual(self.windows[1], (pub - timedelta(days=1), pub + timedelta(days=1)))
+        found, logs = find_announcements([p], self.search_fn, KEYWORDS, 100)
+        self.assertEqual([str(t.id) for t in found], ["11"])  # 検索語だけの投稿（14）は候補にしない
+        self.assertEqual(logs[0].meta["result_count"], 2)  # 費用は読んだ件数で記録する
 
     def test_not_announced(self):
         from tools.youtube_fallback import find_announcements
 
         p = self.plan("KlaraCharmwood", ["eqrD1Ocof7U"])
-        found, logs = find_announcements([p], self.search_fn, 100)
+        found, logs = find_announcements([p], self.search_fn, KEYWORDS, 100)
         self.assertEqual(found, [])
         self.assertEqual(p.found, {})
+
+    def test_queries(self):
+        from tools.youtube_fallback import build_announcement_queries
+
+        self.assertEqual(
+            build_announcement_queries("u", ["-4BhTVQOHvA", "V2"], ["cover", "ver"]),
+            ['from:u (url:"-4BhTVQOHvA" OR url:"V2" OR cover OR ver) -is:retweet -is:reply'],
+        )
+        ids = [f"{i:011d}" for i in range(12)]
+        qs = build_announcement_queries("a" * 15, ids, KEYWORDS)
+        self.assertEqual(len(qs), 2)
+        self.assertTrue(all(len(q) <= 512 for q in qs))
+        self.assertTrue(all(any(v in q for q in qs) for v in ids))
+        self.assertNotIn("cover", qs[1])
 
 
 # ----------------------------------------------------------------------
@@ -333,7 +360,7 @@ class TestBotWithYouTube(unittest.TestCase):
                 data = [kanae] if "from:Kanae_2434" in query else []
             elif query.startswith("from:Hibachi_Mana"):
                 data = [mana]
-            elif query.startswith("from:ScarleYonaguni") and 'url:"youtube.com"' not in query:
+            elif query.startswith("from:ScarleYonaguni"):
                 data = [scarle, other]
             else:
                 data = []
@@ -357,17 +384,17 @@ class TestBotWithYouTube(unittest.TestCase):
         # 叶さん（通常の検索）＋緋八さん・Scarle さん（YouTube 起点）の 3 件
         self.assertEqual(sorted(self.retweets), ["100", "101", "102"])
         yt_queries = [q for q in self.queries if not q.startswith("(from:")]
-        # 叶さんは通常の検索で見つかったので探さない。緋八さんは 1 段目で見つかる
+        # 叶さんは通常の検索で見つかったので探さない。ほかの 2 人は 1 回ずつ探す
         self.assertFalse(any(q.startswith("from:Kanae_2434") for q in yt_queries))
         self.assertEqual(sum(q.startswith("from:Hibachi_Mana") for q in yt_queries), 1)
-        self.assertEqual(sum(q.startswith("from:ScarleYonaguni") for q in yt_queries), 2)
+        self.assertEqual(sum(q.startswith("from:ScarleYonaguni") for q in yt_queries), 1)
         # リツイートした動画は監視リストから外れる
         self.assertEqual(load_youtube_watch(), {})
 
         obs = json.loads(next(Path("data/observations").glob("*.json")).read_text(encoding="utf-8"))
         run = obs["runs"][0]
         self.assertEqual(sorted(run["youtube"]["found_videos"]), ["H40xNZL_q2Q", "Ss_Jj35EG18"])
-        self.assertEqual(run["summary"]["youtube_search_requests"], 3)
+        self.assertEqual(run["summary"]["youtube_search_requests"], 2)
         self.assertEqual(run["summary"]["youtube_posts_read"], 3)
         self.assertEqual(run["summary"]["queries_not_executed"], 0)
         recorded = {t["id"] for t in run["tweets"]}
@@ -391,8 +418,8 @@ class TestBotWithYouTube(unittest.TestCase):
                 tweets,
                 {
                     "100": ("tjROC5CQmAo", "Kanae_2434", "keyword"),
-                    "101": ("Ss_Jj35EG18", "Hibachi_Mana", "youtube_url"),
-                    "102": ("H40xNZL_q2Q", "ScarleYonaguni", "full_scan"),
+                    "101": ("Ss_Jj35EG18", "Hibachi_Mana", "video_search"),
+                    "102": ("H40xNZL_q2Q", "ScarleYonaguni", "video_search"),
                 },
             )
             status, retweets = conn.execute("SELECT status, retweets FROM runs").fetchone()
@@ -407,6 +434,24 @@ class TestBotWithYouTube(unittest.TestCase):
         self.rb.fetch_feeds = broken
         self.rb.run_retweet_task()
         self.assertEqual(self.retweets, ["100"])  # 通常の検索分はリツイートされる
+
+    def test_credit_error_in_fallback_exits_after_saving(self):
+        from tools.data_manager import load_retweeted_videos, load_state
+
+        search = self.rb.search_all_tweets
+
+        def no_credit(client, query, **kw):
+            if not query.startswith("(from:"):
+                raise http_error(402)
+            return search(client, query, **kw)
+
+        self.rb.search_all_tweets = no_credit
+        with self.assertRaises(SystemExit) as cm:
+            self.rb.run_retweet_task()
+        self.assertEqual(cm.exception.code, 1)
+        self.assertEqual(self.retweets, ["100"])
+        self.assertIn("tjROC5CQmAo", load_retweeted_videos())
+        self.assertIn("last_searched_until_utc", load_state())
 
 
 if __name__ == "__main__":

@@ -121,6 +121,7 @@ EXCLUDE_KEYWORDS = ["万再生", "万回再生", "short", "shorts"]   # 除外�
 
 # 全体共通定数
 MAX_USERS_PER_SEARCH = 10                        # 一度に検索するユーザー数
+RETWEET_MAX_ATTEMPTS = 3                        # 個別の理由（投稿の削除など）で失敗したリツイートを試す回数（1 実行につき 1 回）
 LOOKBACK_DAYS = 1                               # 遡る日数
 RETWEET_LIMIT = 30                               # 1回の実行あたりのリツイート上限（超えた分は翌日に回す。暴走防止の安全装置）
 MAX_TWEETS_PER_SEARCH = 100                     # 1 リクエストで取得する件数（続きのページも読む。料金は件数のみで決まる）
@@ -135,10 +136,12 @@ MAX_LOOKBACK_DAYS = 7                           # 前回の実行から遡る最
 # チャンネルの対応表 data/youtube_channels.json は build_youtube_channels.py で作る。
 YOUTUBE_FALLBACK_ENABLED = True
 # 歌ってみたと判定する動画タイトルの語（大文字小文字を区別しない正規表現）。
-# 「ver.」は「QUEEN/Kanaria ver.」のようにカバーを表す表記のため含める（「Ver.3.4」のような版数は除く）。
-YOUTUBE_COVER_TITLE_PATTERN = r"歌ってみた|うたってみた|cover|カバー|\bver\.(?!\s*\d)"
+# 「ver.」は「QUEEN/Kanaria ver.」のようにカバーを表す表記のため含める。ただし「Ver.3.4」のような版数、
+# 「【A Ver.】」のような PV の種別、「English Ver.」のような言語違いは、それだけではカバーとみなさない。
+YOUTUBE_COVER_TITLE_PATTERN = r"歌ってみた|うたってみた|cover|カバー|(?<!【[a-z] )(?<!\benglish )(?<!\bjapanese )\bver\.(?!\s*\d)"
 # 上のどれかに当たっても、配信のアーカイブと思われるタイトルは除く。
-YOUTUBE_EXCLUDE_TITLE_PATTERN = r"歌枠|カラオケ|karaoke|singing stream|弾き語り配信"
+# 「Cover After Party」「cover after talk」は、歌ってみた公開後の感想配信（EN のタレントに多い）。
+YOUTUBE_EXCLUDE_TITLE_PATTERN = r"歌枠|カラオケ|karaoke|singing stream|弾き語り配信|cover\s+after[\s-]*(?:party|talk)|告知PV"
 # タイトルに上の語がなくても、説明文がここに挙げたすべての語に当たれば歌ってみたとみなす
 # （例: 七次元生徒会「トンツカタンタン / レオス・ヴィンセント×三枝明那×叶」は説明文にだけ #歌ってみた がある）。
 # 「#歌ってみた」は配信の説明文にも定型文として入っていることがあるため、原曲・ミックスなどのクレジットと組み合わせる。
@@ -152,11 +155,12 @@ YOUTUBE_ANNOUNCE_LOOKBACK_DAYS = 3
 YOUTUBE_WATCH_DAYS = 7
 # 1 回の実行で告知を探すタレントの上限（費用の安全装置）。
 YOUTUBE_MAX_USERS_PER_RUN = 10
-# YouTube リンクだけで見つからなかったときに読む、そのタレントの投稿の上限（費用の安全装置）。
-YOUTUBE_FULL_SCAN_MAX_POSTS = 100
-# 全件読みは、公開日時の何日後までに絞るか（告知は公開の前後に集中するため。古い告知が
-# 新しい投稿に押し出されて上限から漏れるのを防ぐ）。
-YOUTUBE_FULL_SCAN_AFTER_DAYS = 1
+# 告知を探すときに、動画のリンク（動画 ID）と or で組み合わせる検索語。
+# 対象の動画のリンクを含む投稿だけを候補にするため、通常の検索（KEYWORDS）には広すぎる語も使える。
+# KEYWORDS には加えないこと（オリジナル曲などの告知までリツイートしてしまう）。
+YOUTUBE_SEARCH_KEYWORDS = KEYWORDS + ["ver", "premiere", "premieres", "プレミア"]
+# 1 人分の検索で読む投稿の上限（費用の安全装置）。
+YOUTUBE_SEARCH_MAX_POSTS = 100
 # RSS を同時に取得する数と、1 チャンネルあたりのタイムアウト（秒）。
 YOUTUBE_FEED_WORKERS = 8
 YOUTUBE_FEED_TIMEOUT = 20

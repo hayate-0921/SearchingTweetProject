@@ -10,10 +10,16 @@ Phase 3: YouTube を起点にした取りこぼし対策。
 そこで、タレントの YouTube チャンネルの RSS から歌ってみたを見つけ、
 通常の検索で告知が見つからなかった動画について、X で本人の投稿を探し直す。
 
-探し方（タレントごと）:
-  1. from:本人 (url:"youtube.com" OR url:"youtu.be")   … YouTube リンクを含む投稿だけ読む（安い）
-  2. 1 で見つからなかった動画があれば from:本人 を読む … 上限 YOUTUBE_FULL_SCAN_MAX_POSTS 件
-どちらも、対象の動画 ID を含む投稿だけを候補にする（無関係な投稿はリツイートしない）。
+探し方（タレントごとに 1 回の検索）:
+  from:本人 (url:"動画ID" OR ... OR 検索語 OR ...)
+  - 動画 ID の指定: 検索語がない告知（曲名とリンクだけなど）を拾う。url:"youtube.com" に当たらない
+    投稿でも、動画 ID なら当たった例がある（2026-12-29 に実データで確認）
+  - 検索語: リンクが検索の索引に入っていない告知を拾う
+どちらに当たった投稿も、対象の動画 ID を含むものだけを候補にする（無関係な投稿はリツイートしない）。
+このため、検索語には通常の検索では使えない広い語（ver、premiere など）も使える。
+
+以前は「YouTube リンクを含む投稿」→「本人の投稿すべて」の 2 段階で探していたが、
+無関係な投稿を多く読んで費用がかかるため、2026-12-29 に上の方式へ変えた。
 
 同じ投稿を何度も読まないよう、動画ごとに「どこまで探したか」を data/youtube_watch.json に残し、
 次の実行ではその続きだけを探す。公開から YOUTUBE_WATCH_DAYS 日たった動画は探すのをやめる。
@@ -23,7 +29,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Sequence, Set, Tuple
 
 from .video_filter import ELIGIBLE_KINDS, expanded_urls
 from .youtube_feed import FeedVideo, is_cover_video
@@ -31,6 +37,12 @@ from .youtube_url import extract_video_refs
 
 # X の検索 API で遡れる上限（7 日）より少し内側にする
 _SEARCH_API_MARGIN = timedelta(minutes=5)
+
+# 1 回の検索で指定する動画 ID の上限（検索クエリの長さの上限 512 文字に収めるため）
+_MAX_VIDEOS_PER_QUERY = 10
+
+# 観測記録・データベースに残す、この検索の名前
+SEARCH_STEP = "video_search"
 
 
 def eligible_video_ids(tweet: Any) -> Set[str]:
@@ -97,7 +109,6 @@ class UserSearch:
     video_ids: List[str]
     start: datetime
     end: datetime
-    latest_published: Optional[datetime] = None  # 対象の動画のうち、最も遅い公開日時
     found: Dict[str, str] = field(default_factory=dict)  # 動画 ID → 見つかった投稿 ID
 
 
@@ -145,7 +156,6 @@ def plan_searches(
             video_ids=sorted(v for v, _ in items),
             start=min(s for _, s in items),
             end=end,
-            latest_published=max(datetime.fromisoformat(watch[v]["published"]) for v, _ in items),
         )
         for user, items in ordered
     ]
@@ -166,14 +176,29 @@ class SearchLog:
     username: str
     meta: dict
     matched: List[Any]
-    step: str  # "youtube_url" または "full_scan"
+    step: str  # SEARCH_STEP
+
+
+def build_announcement_queries(username: str, video_ids: Sequence[str], keywords: Sequence[str]) -> List[str]:
+    """
+    本人の投稿のうち、対象の動画のリンクまたは検索語を含むものを探すクエリを作る。
+
+    動画が多い場合は複数のクエリに分ける（検索語は最初のクエリにだけ入れる）。
+    """
+    queries: List[str] = []
+    for i in range(0, len(video_ids), _MAX_VIDEOS_PER_QUERY):
+        terms = [f'url:"{v}"' for v in video_ids[i : i + _MAX_VIDEOS_PER_QUERY]]
+        if i == 0:
+            terms += [str(k) for k in keywords]
+        queries.append(f"from:{username} ({' OR '.join(terms)}) -is:retweet -is:reply")
+    return queries
 
 
 def find_announcements(
     plans: List[UserSearch],
     search_fn: SearchFn,
-    full_scan_max_posts: int,
-    full_scan_after_days: int = 1,
+    keywords: Sequence[str],
+    max_posts: int,
 ) -> Tuple[List[Any], List[SearchLog]]:
     """
     計画どおりに X を検索し、対象の動画を含む本人の投稿を集める。
@@ -181,38 +206,24 @@ def find_announcements(
     Args:
         search_fn: tools.twitter_api.search_all_tweets と同じ引数をとる関数
                    （client は呼び出し側で部分適用しておく）。
+        keywords: 動画のリンクのほかに、告知を探すのに使う検索語。
+        max_posts: 1 回の検索で読む投稿の上限（費用の安全装置）。
 
     Returns:
         (対象の動画を含む投稿, 検索ログ)
-
-    全件読み（2 段目）は、期間の終わりを「公開日時 + full_scan_after_days」までに絞る。
-    結果は新しい順に返るため、期間が長いと古い告知が上限から漏れるのを防ぐ。
     """
     matched_all: List[Any] = []
     logs: List[SearchLog] = []
 
     for plan in plans:
         targets = set(plan.video_ids)
-        full_end = plan.end
-        if plan.latest_published is not None:
-            full_end = min(plan.end, plan.latest_published + timedelta(days=full_scan_after_days))
-        steps = [
-            ("youtube_url", f'from:{plan.username} (url:"youtube.com" OR url:"youtu.be") -is:retweet -is:reply',
-             plan.end, 100, 3),
-            ("full_scan", f"from:{plan.username} -is:retweet -is:reply",
-             full_end, min(100, full_scan_max_posts), max(1, full_scan_max_posts // 100)),
-        ]
-        for step, query, step_end, page_size, max_pages in steps:
-            if not targets - set(plan.found):
-                break
-            if plan.start >= step_end:
-                continue
+        for query in build_announcement_queries(plan.username, plan.video_ids, keywords):
             tweets, meta = search_fn(
                 query=query,
                 start_time=plan.start,
-                end_time=step_end,
-                page_size=max(10, page_size),
-                max_pages=max_pages,
+                end_time=plan.end,
+                page_size=max(10, min(100, max_posts)),
+                max_pages=max(1, max_posts // 100),
             )
             matched = []
             for tw in tweets:
@@ -223,7 +234,7 @@ def find_announcements(
                 for v in hit:
                     plan.found.setdefault(v, str(tw.id))
             matched_all.extend(matched)
-            logs.append(SearchLog(query=query, username=plan.username, meta=meta, matched=matched, step=step))
+            logs.append(SearchLog(query=query, username=plan.username, meta=meta, matched=matched, step=SEARCH_STEP))
 
     return matched_all, logs
 
